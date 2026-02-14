@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Brain Reactor - Overload Edition</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  body { margin:0; font-family:'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:#020617; color:white; display:flex; justify-content:center; align-items:center; min-height:100vh; overflow: hidden; transition: background 0.5s ease; }
+  .container { width:90%; max-width:500px; text-align:center; position: relative; z-index: 10; }
+  
+  /* Overload State */
+  body.overload { background: radial-gradient(circle, #450a0a, #020617) !important; }
+  .overload #playerLabel { color: #ef4444; text-shadow: 0 0 15px #ff0000; animation: blink 1s infinite; }
+  
+  button { padding:12px 20px; margin:8px; font-size:16px; border:none; border-radius:12px; cursor:pointer; background:#2563eb; color:white; transition: transform 0.1s; }
+  button:hover { background:#38bdf8; transform: scale(1.05); }
+  button:active { transform: scale(0.95); }
+
+  .hidden { display:none; }
+  .progress { height:8px; background: rgba(255,255,255,0.1); border-radius:6px; margin:15px 0; overflow: hidden; border: 1px solid rgba(255,255,255,0.2); }
+  .bar { height:100%; width:100%; background:linear-gradient(90deg,#38bdf8,#60a5fa); transition: width 0.05s linear; }
+  
+  .options { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:15px; }
+  .option-btn { padding:15px; border-radius:12px; background:#1e293b; cursor:pointer; font-size:18px; border: 1px solid #334155; }
+  
+  .task { font-size:28px; font-weight: bold; margin:20px 0; min-height: 80px; display: flex; align-items: center; justify-content: center; }
+  
+  /* Animations */
+  @keyframes blink { 50% { opacity: 0.5; } }
+  @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+  .shake { animation: shake 0.2s ease-in-out 0s 2; }
+
+  #stats { font-size: 14px; color: #94a3b8; margin-bottom: 10px; }
+  canvas { position:absolute; top:0; left:0; pointer-events:none; z-index: 1; }
+</style>
+</head>
+<body>
+
+<div class="container" id="homeScreen">
+  <h1>🧠 Brain Reactor</h1>
+  <p>Can you handle the meltdown?</p>
+  <button id="soloBtn">Solo Mode</button>
+  <button id="friendBtn">Friend Mode</button>
+</div>
+
+<div class="container hidden" id="gameScreen">
+  <h2 id="playerLabel">Reactor Stable</h2>
+  <div id="stats">Round: 1</div>
+  <div id="scoreDisplay">Score: 0 | Acc: 100%</div>
+  <div class="progress"><div class="bar" id="progressBar"></div></div>
+  <div class="task" id="taskText"></div>
+  <div class="options" id="optionsBox">
+    <button class="option-btn" id="opt1"></button>
+    <button class="option-btn" id="opt2"></button>
+    <button class="option-btn" id="opt3"></button>
+    <button class="option-btn" id="opt4"></button>
+  </div>
+</div>
+
+<div class="container hidden" id="winnerScreen">
+  <div id="winnerText"></div>
+  <div id="subStats" style="margin: 20px 0; color: #cbd5e1;"></div>
+  <button id="playAgainBtn">Try Again</button>
+  <button id="homeBtn">Main Menu</button>
+</div>
+
+<canvas id="particleCanvas"></canvas>
+
+<script>
+// ==== CORE STATE ====
+let mode = null; 
+let currentTaskIndex = 0;
+let score = 0;
+let correctCount = 0;
+let totalCount = 0;
+let taskStartTime;
+let timer;
+let roundCount = 0;
+let reactionTimes = [];
+
+let playerIndex = 0;
+let playerScores = [0,0];
+let playerAccuracies = [0,0];
+let playerTimes = [0,0];
+
+const totalFriendTasks = 7;
+let tasks = [];
+
+// ==== DOM ELEMENTS ====
+const homeScreen = document.getElementById('homeScreen');
+const gameScreen = document.getElementById('gameScreen');
+const winnerScreen = document.getElementById('winnerScreen');
+const playerLabel = document.getElementById('playerLabel');
+const scoreDisplay = document.getElementById('scoreDisplay');
+const taskText = document.getElementById('taskText');
+const optionsBox = document.getElementById('optionsBox');
+const optBtns = [document.getElementById('opt1'), document.getElementById('opt2'), document.getElementById('opt3'), document.getElementById('opt4')];
+const winnerText = document.getElementById('winnerText');
+const subStats = document.getElementById('subStats');
+const playAgainBtn = document.getElementById('playAgainBtn');
+const homeBtn = document.getElementById('homeBtn');
+const progressBar = document.getElementById('progressBar');
+const canvas = document.getElementById('particleCanvas');
+const ctx = canvas.getContext('2d');
+
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+// ==== TASK GENERATOR (Difficulty Scaling) ====
+function generateTask() {
+  roundCount++;
+  const isOverload = roundCount > 5;
+  const type = Math.floor(Math.random() * 3); 
+
+  if(type == 0) {
+    // MATH: Harder after 5 rounds
+    const maxNum = isOverload ? 50 : 12;
+    const a = Math.floor(Math.random() * maxNum) + 2;
+    const b = Math.floor(Math.random() * maxNum) + 2;
+    return { q: `${a} + ${b}`, answer: a + b };
+  } 
+  else if(type == 1) {
+    // STROOP: More colors after 5 rounds
+    const colors = isOverload 
+      ? ["RED", "BLUE", "GREEN", "YELLOW", "PURPLE", "ORANGE"] 
+      : ["RED", "BLUE", "GREEN"];
+    const text = colors[Math.floor(Math.random() * colors.length)];
+    const color = colors[Math.floor(Math.random() * colors.length)];
+    return { q: `<span style="color:${color.toLowerCase()}">${text}</span><br>Match?`, answer: (text === color) ? "YES" : "NO" };
+  } 
+  else {
+    // ARROWS
+    const arrows = ["⬆️", "⬇️", "⬅️", "➡️"];
+    const correct = arrows[Math.floor(Math.random() * 4)];
+    return { q: `Tap ${correct}`, answer: correct };
+  }
+}
+
+// ==== START LOGIC ====
+document.getElementById('soloBtn').onclick = () => { mode="solo"; startSolo(); };
+document.getElementById('friendBtn').onclick = () => { mode="friend"; startFriendMode(); };
+homeBtn.onclick = () => { location.reload(); };
+playAgainBtn.onclick = () => { mode === "solo" ? startSolo() : startFriendMode(); };
+
+function startSolo() {
+  homeScreen.classList.add('hidden');
+  winnerScreen.classList.add('hidden');
+  gameScreen.classList.remove('hidden');
+  resetStats();
+  nextTask();
+}
+
+function startFriendMode() {
+  homeScreen.classList.add('hidden');
+  winnerScreen.classList.add('hidden');
+  gameScreen.classList.remove('hidden');
+  playerIndex=0; playerScores=[0,0]; playerAccuracies=[0,0]; playerTimes=[0,0];
+  resetStats();
+  nextTask();
+}
+
+function resetStats() {
+  score=0; correctCount=0; totalCount=0; roundCount=0;
+  reactionTimes=[];
+  tasks=[];
+  document.body.classList.remove('overload');
+}
+
+// ==== GAME FLOW ====
+function nextTask() {
+  // UI Cleanup
+  gameScreen.classList.remove('shake');
+  if (roundCount > 5) {
+    document.body.classList.add('overload');
+    playerLabel.textContent = "⚠️ REACTOR OVERLOAD ⚠️";
+  } else {
+    playerLabel.textContent = mode === "solo" ? "Reactor Stable" : `Player ${playerIndex + 1}`;
+  }
+  document.getElementById('stats').textContent = `Round: ${roundCount + 1}`;
+
+  // Task Selection
+  if(mode === "solo") {
+    tasks.push(generateTask());
+  } else {
+    if(tasks.length === 0) {
+      for(let i=0; i<totalFriendTasks; i++) tasks.push(generateTask());
+    }
+    if(currentTaskIndex >= totalFriendTasks) { nextFriend(); return; }
+  }
+
+  const t = tasks[mode === "solo" ? tasks.length - 1 : currentTaskIndex];
+  taskText.innerHTML = t.q;
+
+  // Option Building
+  let optionsArr = [];
+  if(typeof t.answer === "number") {
+    optionsArr = [t.answer, t.answer + Math.floor(Math.random()*5)+1, t.answer - 2, t.answer + 10];
+  } else if(t.answer === "YES" || t.answer === "NO") {
+    optionsArr = ["YES", "NO"];
+  } else {
+    optionsArr = ["⬆️", "⬇️", "⬅️", "➡️"];
+  }
+  optionsArr = optionsArr.filter((v, i, a) => a.indexOf(v) === i).sort(() => Math.random() - 0.5);
+
+  optBtns.forEach((btn, i) => {
+    if(optionsArr[i] !== undefined) {
+      btn.style.display = "block";
+      btn.innerHTML = optionsArr[i];
+      btn.onclick = () => checkAnswer(optionsArr[i], t.answer);
+    } else {
+      btn.style.display = "none";
+    }
+  });
+
+  startTimer();
+}
+
+function startTimer() {
+  clearInterval(timer);
+  const tlimit = 3000; // STABLE 3 SECONDS
+  taskStartTime = Date.now();
+  progressBar.style.width = "100%";
+  progressBar.style.background = "linear-gradient(90deg,#38bdf8,#60a5fa)";
+
+  timer = setInterval(() => {
+    let p = 1 - (Date.now() - taskStartTime) / tlimit;
+    progressBar.style.width = (p * 100) + "%";
+    
+    if(p < 0.3) progressBar.style.background = "#ef4444";
+
+    if(p <= 0) {
+      clearInterval(timer);
+      handleWrong();
+    }
+  }, 20);
+}
+
+function checkAnswer(selected, actual) {
+  clearInterval(timer);
+  const reaction = (Date.now() - taskStartTime) / 1000;
+  reactionTimes.push(reaction);
+
+  if(selected == actual) {
+    score += 10; correctCount++; totalCount++;
+    currentTaskIndex++;
+    updateScoreDisplay();
+    nextTask();
+  } else {
+    handleWrong();
+  }
+}
+
+function handleWrong() {
+  gameScreen.classList.add('shake');
+  if (navigator.vibrate) navigator.vibrate(200);
+  
+  totalCount++;
+  if(mode === "solo") {
+    setTimeout(endSolo, 300);
+  } else {
+    currentTaskIndex++;
+    updateScoreDisplay();
+    setTimeout(nextTask, 300);
+  }
+}
+
+function updateScoreDisplay() {
+  const acc = Math.round(correctCount / Math.max(1, totalCount) * 100);
+  scoreDisplay.textContent = `Score: ${score} | Acc: ${acc}%`;
+}
+
+// ==== END GAME ====
+function endSolo() {
+  gameScreen.classList.add('hidden');
+  winnerScreen.classList.remove('hidden');
+  
+  const acc = Math.round(correctCount / totalCount * 100);
+  const avgTime = (reactionTimes.reduce((a, b) => a + b, 0) / reactionTimes.length).toFixed(2);
+  const brainAge = Math.max(13, 60 - (acc/2) - (score/20) | 0);
+
+  winnerText.innerHTML = `<span style="font-size:40px">🧠</span><br>Brain Age: ${brainAge}`;
+  subStats.innerHTML = `Score: ${score}<br>Accuracy: ${acc}%<br>Avg Reaction: ${avgTime}s`;
+  
+  createParticles(100);
+}
+
+function nextFriend() {
+  playerScores[playerIndex] = score;
+  playerAccuracies[playerIndex] = Math.round(correctCount / Math.max(1, totalCount) * 100);
+  playerTimes[playerIndex] = reactionTimes.reduce((a,b)=>a+b, 0);
+
+  if(playerIndex === 0) {
+    playerIndex = 1;
+    alert("Player 1 Done! Pass to Player 2.");
+    resetStats();
+    currentTaskIndex = 0;
+    nextTask();
+  } else {
+    showFriendWinner();
+  }
+}
+
+function showFriendWinner() {
+  gameScreen.classList.add('hidden');
+  winnerScreen.classList.remove('hidden');
+  let winner = (playerScores[0] > playerScores[1]) ? "Player 1" : "Player 2";
+  if(playerScores[0] === playerScores[1]) winner = "It's a Tie!";
+  else winner += " Wins!";
+
+  winnerText.textContent = winner;
+  subStats.innerHTML = `P1: ${playerScores[0]} pts | P2: ${playerScores[1]} pts`;
+  createParticles(100);
+}
+
+// ==== PARTICLES ====
+let particles = [];
+function createParticles(count) {
+  particles = [];
+  for(let i=0; i<count; i++) {
+    particles.push({
+      x: canvas.width/2, y: canvas.height/2,
+      vx: (Math.random()-0.5)*10, vy: (Math.random()-0.5)*10,
+      size: Math.random()*5+2, color: `hsl(${Math.random()*360}, 70%, 60%)`
+    });
+  }
+  animate();
+}
+function animate() {
+  ctx.clearRect(0,0,canvas.width, canvas.height);
+  particles.forEach((p, i) => {
+    p.x += p.vx; p.y += p.vy; p.vy += 0.1; // gravity
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI*2); ctx.fill();
+    if(p.y > canvas.height) particles.splice(i, 1);
+  });
+  if(particles.length > 0) requestAnimationFrame(animate);
+}
+</script>
+</body>
+</html>
+
